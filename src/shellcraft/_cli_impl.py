@@ -283,17 +283,19 @@ class Action:
     def draw(self) -> None:
         """Echo the current progress bar."""
         term_width, _ = get_terminal_size()
-        # Overhead beyond bar_width: 2 spaces + current-block char + 18-wide info field.
+        # Overhead beyond bar_width: 2 spaces + 18-wide info field, plus a spare
+        # column so the line never wraps.
         bar_width = max(1, term_width - alen(self.action) - 22)
-        progress = self.elapsed / self.duration * bar_width
-        blocks = min(bar_width, int(progress)) - 1
-        current_block = int(progress % 1 * 4)
-        remaining = bar_width - blocks
+        progress = min(1.0, self.elapsed / self.duration) * bar_width
+        full = int(progress)
+        # The cell being filled grows from the left, one eighth at a time.
+        eighths = int(progress % 1 * 8)
+        partial = "▏▎▍▌▋▊▉"[eighths - 1] if eighths else ""
+        remaining = bar_width - full - len(partial)
         info = self._eta()
-        bar = "\r{} {}{}{} {:<18}".format(
+        bar = "\r{} {}{} {:<18}".format(
             self.action,
-            self.color("█" * blocks),
-            self.color("░▒▓█"[current_block]),
+            self.color("█" * full + partial),
             self.dark_color("░" * remaining),
             info,
         )
@@ -305,7 +307,7 @@ class Action:
             return
         term_width, _ = get_terminal_size()
         blocks = term_width - len(self.action) - 20.0
-        delta = min(1, self.duration / blocks * 0.25)
+        delta = min(1, self.duration / blocks / 8)
         if self.duration - self.elapsed <= 2:
             delta = min(delta, 0.85)
         reported = -1

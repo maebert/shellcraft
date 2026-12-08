@@ -12,11 +12,13 @@ from typing import Any, Callable
 
 import click
 
+from shellcraft import status
 from shellcraft._cli_impl import (
     VERBS,
     Action,
     _format_cost,
     animate_automaton,
+    confirm,
     echo,
     echo_alerts,
     handle_exception,
@@ -43,22 +45,43 @@ def get_game(path: str | None = None) -> Game:
     return GAME
 
 
-def action_step(callback: Any, game: Game) -> Callable[..., None]:
-    """Wrapper around actions."""
+def action_step(callback: Any, game: Game, name: str) -> Callable[..., None]:
+    """Wrapper around actions.
+
+    Args:
+        callback: the command's own callback.
+        game: the running game.
+        name: the command, a key of VERBS.
+    """
 
     def inner(**kwargs: Any) -> None:
-        # Do the action
+        target = next((str(v) for v in kwargs.values() if v), "")
+        label = f"{VERBS[name]} {target}".strip()
+        # Do the action. Once it has reported `working`, every way out of here
+        # reports how it ended, so the terminal isn't left showing stale work.
         try:
             callback(**kwargs)
             game.complete_missions()
             echo_alerts(game)
             game.tutorial.cont()
             game.save()
+        except (click.Abort, KeyboardInterrupt):
+            status.finish("idle")
+            raise
+        except SystemExit as e:
+            if e.code:
+                status.finish("error", f"Failed {label}")
+            else:
+                status.finish("done", f"Finished {label}")
+            raise
         except Exception as e:
+            status.finish("error", str(e))
             if game.state.debug:
                 traceback.print_exc()
             else:
                 handle_exception(e)
+        else:
+            status.finish("done", f"Finished {label}")
 
     return inner
 
@@ -105,7 +128,9 @@ def main(game_path: str | None = None) -> None:
 
     for cmd in ("mine", "craft", "research"):
         if cmd in cli.commands:
-            cli.commands[cmd].callback = action_step(cli.commands[cmd].callback, game)
+            cli.commands[cmd].callback = action_step(
+                cli.commands[cmd].callback, game, cmd
+            )
     cli()
 
 
@@ -278,9 +303,8 @@ def research(game: Game, project: Any = None) -> None:
 @click.pass_obj
 def reset(game: Game, force: bool) -> None:
     """Reset all progress."""
-    if force or click.confirm(
-        "Do you really want to reset the game and start over again?"
-    ):
+    question = "Do you really want to reset the game and start over again?"
+    if force or confirm(question, question):
         if game.save_file is None:
             raise click.ClickException("No save_file is configured; cannot reset.")
         Game.create(game.save_file)

@@ -12,6 +12,7 @@ from typing import Any
 
 import click
 
+from shellcraft import status
 from shellcraft._colors import Color, Gradient
 from shellcraft.grammar import VERBS, Grammar
 
@@ -161,9 +162,28 @@ def _format_cost(cost: Any) -> str:
     return ", ".join(f"*{v} {k}*" for k, v in items)
 
 
+def confirm(prompt: str, label: str) -> bool:
+    """Show a yes/no prompt, reporting to the terminal that we wait on the user.
+
+    Args:
+        prompt: the prompt as displayed.
+        label: the same question as plain text.
+    """
+    in_flight = status.active()
+    status.report("blocked", label, kind="permission")
+    try:
+        answer = click.confirm(prompt)
+    except click.Abort:
+        status.report("idle")
+        raise
+    # Answered: back to the work the prompt interrupted, if there was any.
+    status.report("working" if in_flight else "idle")
+    return answer
+
+
 def ask(msg: str) -> bool:
     """Show a confirmation prompt."""
-    return click.confirm("❯ " + _format_str(msg))
+    return confirm("❯ " + _format_str(msg), _unformat_str(msg))
 
 
 def echo(s: str, *vals: Any, **kwargs: Any) -> None:
@@ -245,6 +265,7 @@ class Action:
         self.dark_color = self.color.mix(Color.dark, 0.7)
         target_str = f"*{target}*" if action == "mine" else target
         self.action = _format_str(f"{VERBS[action]} {target_str}".capitalize())
+        self.label = f"{VERBS[action]} {target}".capitalize()
         self.elapsed = 0.0
 
     def _eta(self) -> str:
@@ -287,7 +308,12 @@ class Action:
         delta = min(1, self.duration / blocks * 0.25)
         if self.duration - self.elapsed <= 2:
             delta = min(delta, 0.85)
+        reported = -1
         while self.elapsed < self.duration:
+            percent = int(self.elapsed / self.duration * 100)
+            if percent != reported:
+                status.report("working", self.label, progress=percent)
+                reported = percent
             self.draw()
             time.sleep(delta)
             self.elapsed += delta
